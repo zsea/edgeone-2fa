@@ -1,4 +1,7 @@
+import { getStore } from "@edgeone/pages-blob";
+
 const CONTENT_VERSION = 0;
+const BLOB_STORE_NAME = "2fa";
 
 function getNumber(buffer) {
     let num = 0;
@@ -23,13 +26,45 @@ async function hmac({ secretKey, message, hash }) {
     const signatureArray = new Uint8Array(signature);
     return uint8ArrayToHex(signatureArray);
 }
+
+async function isBlobFs() {
+    let fs = await db.get("sys_fs", { type: "text" });
+    return !!fs && fs.trim().toLowerCase() === "blob";
+}
+
+async function readUserValue(key) {
+    if (await isBlobFs()) {
+        const store = getStore(BLOB_STORE_NAME);
+        return await store.get(`${key}.db`, { type: "arrayBuffer" });
+    }
+    return await db.get(key, { type: "arrayBuffer" });
+}
+
+async function writeUserValue(key, value) {
+    if (await isBlobFs()) {
+        const store = getStore(BLOB_STORE_NAME);
+        await store.set(`${key}.db`, value);
+        return;
+    }
+    await db.put(key, value);
+}
+
+async function deleteUserValue(key) {
+    if (await isBlobFs()) {
+        const store = getStore(BLOB_STORE_NAME);
+        await store.delete(`${key}.db`);
+        return;
+    }
+    await db.delete(key);
+}
+
 export async function onRequestGet(context) {
     let openid = context.params.openid;
     if (!openid || !openid.length) {
         return new Response("Not Found", { status: 404 });
     }
     let key = `user_${openid}`;
-    let value = await db.get(key, { type: "arrayBuffer" });
+    let value = await readUserValue(key);
     if (!value || !value.byteLength) {
         return new Response("Not Found", { status: 404 });
     }
@@ -115,10 +150,10 @@ export async function onRequestPut(context) {
         key = `user_${openid}`;
         let action = "";
         if (dataLength <= 1) {
-            await db.delete(key);
+            await deleteUserValue(key);
             action = "delete";
         } else {
-            await db.put(key, data);
+            await writeUserValue(key, data);
             action = "put";
         }
         return new Response(JSON.stringify({ status: 0, action: action }), {
@@ -150,11 +185,11 @@ export async function onRequestPut(context) {
     key = `user_${openid}`;
     let action = "";
     if (dataLength <= 1) {
-        await db.delete(key);
+        await deleteUserValue(key);
         action = "delete";
     }
     else {
-        await db.put(key, buffer);
+        await writeUserValue(key, buffer);
         action = "put";
     }
     return new Response(JSON.stringify({ status: 0, action: action }), {
