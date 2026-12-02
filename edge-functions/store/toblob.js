@@ -5,16 +5,64 @@ const STORE_NAME = "2fa";
 const PAGE_LIMIT = 256;
 
 export async function onRequestGet(context) {
-    return await exportUserKeysToBlob();
+    return await exportUserKeysToBlob(context);
 }
 
 export async function onRequestPost(context) {
-    return await exportUserKeysToBlob();
+    return await exportUserKeysToBlob(context);
 }
 
-async function exportUserKeysToBlob() {
+function json(data, status = 200) {
+    return new Response(JSON.stringify(data), {
+        status,
+        headers: {
+            "content-type": "application/json",
+            "x-edgeon-time": Date.now(),
+        },
+    });
+}
+
+function shortMessage(error) {
+    const message = error && error.message ? String(error.message) : String(error);
+    return message.length > 300 ? `${message.slice(0, 300)}...` : message;
+}
+
+async function writeOne(store, key) {
+    const value = await db.get(key, { type: "arrayBuffer" });
+    if (value === null) {
+        throw new Error(`KV key ${key} 不存在`);
+    }
+
+    const filename = `${key}.db`;
+    await store.set(filename, value);
+    return filename;
+}
+
+async function exportUserKeysToBlob(context) {
     try {
         const store = getStore(STORE_NAME);
+        const url = new URL(context.request.url);
+        const key = url.searchParams.get("key");
+
+        if (key) {
+            if (!key.startsWith(PREFIX)) {
+                return json({
+                    success: false,
+                    message: `key 必须以 ${PREFIX} 开头`,
+                    time: Date.now(),
+                }, 400);
+            }
+
+            const filename = await writeOne(store, key);
+            return json({
+                success: true,
+                store: STORE_NAME,
+                total: 1,
+                files: [filename],
+                time: Date.now(),
+            });
+        }
+
         const files = [];
         let cursor = null;
 
@@ -29,14 +77,7 @@ async function exportUserKeysToBlob() {
 
             const result = await db.list(options);
             for (const item of result.keys || []) {
-                const key = item.key;
-                const value = await db.get(key, { type: "arrayBuffer" });
-                if (value === null) {
-                    continue;
-                }
-
-                const filename = `${key}.db`;
-                await store.set(filename, value);
+                const filename = await writeOne(store, item.key);
                 files.push(filename);
             }
 
@@ -46,29 +87,18 @@ async function exportUserKeysToBlob() {
             cursor = result.cursor;
         }
 
-        return new Response(JSON.stringify({
+        return json({
             success: true,
             store: STORE_NAME,
             total: files.length,
-            files: files,
+            files,
             time: Date.now(),
-        }), {
-            headers: {
-                "content-type": "application/json",
-                "x-edgeon-time": Date.now(),
-            },
         });
     } catch (error) {
-        return new Response(JSON.stringify({
+        return json({
             success: false,
-            message: error && error.message ? error.message : "导出失败",
+            message: shortMessage(error),
             time: Date.now(),
-        }), {
-            status: 500,
-            headers: {
-                "content-type": "application/json",
-                "x-edgeon-time": Date.now(),
-            },
-        });
+        }, 500);
     }
 }
