@@ -97,7 +97,9 @@ export async function onRequestPut(context) {
     if (!pk || pk.errcode) {
         return new Response("Service Error", { status: 500 });
     }
-    let key_info = (pk.key_info_list || []).find(x => x.version === version);
+    let list = pk.key_info_list || [];
+    // 鸿蒙微信返回的 version 可能与 key_info_list 不一致，精确匹配失败时回退到最新密钥
+    let key_info = list.find(x => x.version === version) || list[0];
     if (!key_info) return new Response("Service Error", { status: 500 });
     let signLength = getNumber(new Uint8Array(buffer.slice(0, 4)));
     buffer = buffer.slice(4);
