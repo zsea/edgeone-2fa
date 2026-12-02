@@ -1,3 +1,4 @@
+const CONTENT_VERSION = 0;
 
 function getNumber(buffer) {
     let num = 0;
@@ -69,8 +70,8 @@ export async function onRequestPut(context) {
         return new Response("Bad Request", { status: 400 });
     }
 
-    let version = getNumber(new Uint8Array(value.slice(0, 4)));
-    let buffer = value.slice(4);
+    const protocol = headers.get("x-protocol");
+    const isSessionKeyV1 = protocol === "session-key-v1";
 
     let key = `sys_token`;
     let token = await db.get(key, { type: "json" });
@@ -97,9 +98,42 @@ export async function onRequestPut(context) {
     if (!pk || pk.errcode) {
         return new Response("Service Error", { status: 500 });
     }
+
+    // 新协议：只用 getuserencryptkey 验证 session-key 是否有效，不解析 version / key_info / 请求体签名
+    if (isSessionKeyV1) {
+        let dataLength = getNumber(new Uint8Array(value.slice(0, 4)));
+        if (dataLength < 1 || value.byteLength !== 4 + dataLength) {
+            return new Response("Bad Request", { status: 400 });
+        }
+
+        let data = value.slice(4);
+        let contentVersion = new Uint8Array(data.slice(0, 1))[0];
+        if (contentVersion !== CONTENT_VERSION) {
+            return new Response("Bad Request", { status: 400 });
+        }
+
+        key = `user_${openid}`;
+        let action = "";
+        if (dataLength <= 1) {
+            await db.delete(key);
+            action = "delete";
+        } else {
+            await db.put(key, data);
+            action = "put";
+        }
+        return new Response(JSON.stringify({ status: 0, action: action }), {
+            headers: {
+                'content-type': 'application/json',
+                'x-openid': openid,
+            }
+        });
+    }
+
+    // 旧协议：保持线上行为，按 version 精确匹配 key_info 并验签
+    let version = getNumber(new Uint8Array(value.slice(0, 4)));
+    let buffer = value.slice(4);
     let list = pk.key_info_list || [];
-    // 鸿蒙微信返回的 version 可能与 key_info_list 不一致，精确匹配失败时回退到最新密钥
-    let key_info = list.find(x => x.version === version) || list[0];
+    let key_info = list.find(x => x.version === version);
     if (!key_info) return new Response("Service Error", { status: 500 });
     let signLength = getNumber(new Uint8Array(buffer.slice(0, 4)));
     buffer = buffer.slice(4);
