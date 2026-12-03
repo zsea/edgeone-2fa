@@ -139,7 +139,13 @@ export async function onRequestPut(context) {
     }
     let pk = await response.json();
     if (!pk || pk.errcode) {
-        return responseWithCode("Service Error", "WX_ENCRYPT_KEY_ERROR", 500);
+        let errcode = pk && pk.errcode !== undefined ? pk.errcode : "NO_RESPONSE";
+        let errmsg = pk && pk.errmsg ? pk.errmsg : "";
+        console.error("getuserencryptkey failed", { errcode, errmsg, openid });
+        return responseWithCode("Service Error", `WX_ENCRYPT_KEY_ERROR_${errcode}`, 500, {
+            'x-wx-errcode': String(errcode),
+            'x-wx-errmsg': encodeURIComponent(errmsg)
+        });
     }
 
     // 新协议：只用 getuserencryptkey 验证 session-key 是否有效，不解析 version / key_info / 请求体签名
