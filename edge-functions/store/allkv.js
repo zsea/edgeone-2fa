@@ -3,6 +3,14 @@ const PAGE_LIMIT = 256;
 
 export async function onRequestGet() {
     try {
+        if (await isBlobFs()) {
+            return json({
+                success: false,
+                message: "当前 sys_fs=blob，不允许迁移",
+                time: Date.now(),
+            }, 409);
+        }
+
         const keys = [];
         let cursor = null;
 
@@ -50,6 +58,11 @@ function json(data, status = 200) {
             "x-edgeon-time": Date.now(),
         },
     });
+}
+
+async function isBlobFs() {
+    let fs = await db.get("sys_fs", { type: "text" });
+    return !!fs && fs.trim().toLowerCase() === "blob";
 }
 
 function shortMessage(error) {

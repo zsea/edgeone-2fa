@@ -22,6 +22,11 @@ function json(data, status = 200) {
     });
 }
 
+async function isBlobFs() {
+    let fs = await db.get("sys_fs", { type: "text" });
+    return !!fs && fs.trim().toLowerCase() === "blob";
+}
+
 function shortMessage(error) {
     const message = error && error.message ? String(error.message) : String(error);
     return message.length > 300 ? `${message.slice(0, 300)}...` : message;
@@ -40,6 +45,14 @@ async function writeOne(store, key) {
 
 async function exportUserKeysToBlob(context) {
     try {
+        if (await isBlobFs()) {
+            return json({
+                success: false,
+                message: "当前 sys_fs=blob，不允许迁移",
+                time: Date.now(),
+            }, 409);
+        }
+
         const store = getStore(STORE_NAME);
         const url = new URL(context.request.url);
         const key = url.searchParams.get("key");
